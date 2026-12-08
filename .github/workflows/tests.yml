@@ -1,0 +1,25 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # Each job runs in the official Node.js image, so every supported
+    # version is tested whatever the runner image ships.
+    container: node:${{ matrix.node }}
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["18", "20", "22"]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install
+        run: npm ci
+      - name: Test
+        run: npm test
