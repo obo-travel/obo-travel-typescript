@@ -63,6 +63,7 @@ export type TransportErrorCode =
   | "RATE_LIMITED"
   | "HTTP_ERROR"
   | "RPC_ERROR"
+  | "INVALID_ARGUMENTS"
   | (string & {});
 
 /** Base class of every error this package throws for a failed call. */

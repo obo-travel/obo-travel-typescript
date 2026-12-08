@@ -10,7 +10,7 @@ import {
   toOpenAiTools,
   toolDefinitions,
 } from "obo-travel/agent-tools";
-import { TOOL_NAMES, loadFixture, startMock, type MockMcpServer } from "./helpers.js";
+import { TOOL_NAMES, cannedFetch, loadFixture, startMock, type MockMcpServer } from "./helpers.js";
 
 let mock: MockMcpServer;
 let client: OboTravelClient;
@@ -77,6 +77,22 @@ describe("toolDefinitions", () => {
     assert.equal(all.length, 14);
     assert.equal(mock.requests.length, 2);
     assert.ok(mock.calls().every((b) => b.method === "tools/list"));
+  });
+});
+
+describe("toolDefinitions with a client keeps only known tools", () => {
+  it("a tool the server lists that this package does not know is left out", async () => {
+    const tools = [
+      ...loadFixture("tools_list").tools,
+      { name: "some_future_tool", description: "Not known here.", inputSchema: { type: "object", properties: {} } },
+    ];
+    const fetch = cannedFetch({ jsonrpc: "2.0", id: 1, result: { tools } });
+    const c = new OboTravelClient({ fetch });
+    const all = await toolDefinitions({ client: c, live: true });
+    assert.equal(all.length, 14);
+    assert.deepEqual(all.map((d) => d.name).sort(), [...ALL_TOOLS].sort());
+    const catalogue = await toolDefinitions({ client: c });
+    assert.deepEqual(catalogue.map((d) => d.name).sort(), [...CATALOGUE_TOOLS].sort());
   });
 });
 

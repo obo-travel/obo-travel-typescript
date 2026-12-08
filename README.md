@@ -6,7 +6,9 @@ A typed TypeScript client for the OBO Travel public MCP server, a read only hote
 npm install github:obo-travel/obo-travel-typescript
 ```
 
-The package is built on install by its `prepare` script (TypeScript is a development dependency and is fetched for that step only). Node 18 or newer.
+> **Warning:** this package is not on the npm registry. Install it only from the GitHub address shown above. A package named `obo-travel` on npm or any other registry is not ours.
+
+The package is built on install by its `prepare` script (TypeScript is a development dependency and is fetched for that step only). Node 18 or newer. With install scripts switched off (`--ignore-scripts`, or a package manager that blocks the build scripts of git dependencies) nothing is built, there is no `dist/`, and the import fails; run `npm run build` in the installed package folder (for example `node_modules/obo-travel`) to fix it.
 
 ```ts
 import { OboTravelClient, priceText } from "obo-travel";
@@ -45,6 +47,8 @@ const client = new OboTravelClient({
 });
 ```
 
+`timeoutMs` and `maxResponseBytes` must be positive finite numbers; anything else throws a `RangeError` in the constructor.
+
 - One method per tool, each taking one argument object: `searchDestinations`, `searchHotels`, `getHotelDetails`, `getHotelOffers`, `getOfferPolicies`, `getPriceCalendar`, `findDeals`, `planTrips`, `getTripIdeas`, `listBrandHotels`, `compareHotels`, `searchFlexibleDates`, `findCheapestWeekends`, `getBookingLink`.
 - Argument names are the wire names (`check_in`, `destination_id`, `children_ages`), the same as in the tool schemas and in the results. `undefined` and `null` values are left out of the request; `false` and `0` are sent.
 - Results are typed (`HotelSearch`, `HotelOffers`, `Weekends`, `BookingLink` and so on). Every field is optional, unknown fields are kept, list fields that are missing come back as empty lists, and the untouched answer is in `.raw`. New server fields never break your code.
@@ -63,7 +67,7 @@ A personal key makes the limits count per key instead of per address. It is only
 The client uses only `fetch`, `AbortController`, `TextDecoder` and `URL`, so it runs in Node 18+, Deno, Bun and browsers.
 
 - Deno and Bun: clone the repository, run `npm install` (it builds `dist/`), and import `dist/index.js`.
-- Browsers: bundle the package with your usual tool, or serve `dist/` as ES modules. Browsers do not let a page set `User-Agent`, so it is skipped there without an error. Calls from a web page follow the browser's cross-origin rules; when the endpoint does not allow your page, call it from your own server instead.
+- Browsers: bundle the package with your usual tool, or serve `dist/` as ES modules. In a browser page or a web worker (detected by a global `document` or `WorkerGlobalScope`) the client sends no `User-Agent` header at all, even when you set the `userAgent` option; outside a browser it sends the default or your value. In a browser the `Retry-After` response header is not readable across origins, so `retryAfterSeconds` on a `TransportError` is `null` there; a `ToolError` still carries it from the answer body. Calls from a web page follow the browser's cross-origin rules; when the endpoint does not allow your page, call it from your own server instead.
 - Anything else: pass your own `fetch` in the options.
 
 ## Agent tools
@@ -90,7 +94,7 @@ for (let step = 0; step < 6; step++) {   // a step budget for the model
 }
 ```
 
-- `toolDefinitions()` reads a static copy bundled with the package. `toolDefinitions({ client })` fetches the server's own `tools/list` instead and returns a promise.
+- `toolDefinitions()` reads a static copy bundled with the package. `toolDefinitions({ client })` fetches the server's own `tools/list` instead and returns a promise; it keeps only the 14 tools this package knows, so a model is never offered a tool `dispatch()` would refuse.
 - `dispatch()` never rejects for tool or transport errors. It resolves to `{"error": {"code", "message", "retryable", "retry_after_seconds"}}` as JSON so your loop can go on and the model can read what went wrong. For `get_booking_link` it adds the client's `sourceContext` when the model passed none.
 - `LIVE_TOOLS` and `CATALOGUE_TOOLS` are sets of tool names. Catalogue tools do not run a live price search.
 - `examples/agent-loop.ts` is a complete loop with a stub model you can run as is.
@@ -100,7 +104,7 @@ for (let step = 0; step < 6; step++) {   // a step budget for the model
 
 | Tool | What you get back | Live |
 | --- | --- | --- |
-| `search_destinations` | Places matching a name or a point, each with a `destination_id` and a search link | no |
+| `search_destinations` | Places matching a name or a point, each with a `destination_id` and a search link | no, but a landmark lookup can count as one live call |
 | `get_hotel_details` | Name, stars, rating, address, facilities and room types of one hotel | no |
 | `get_trip_ideas` | Destination ideas for a theme, with reasons and search links | no |
 | `list_brand_hotels` | Hotels of one brand by country and region, with from prices | no |
@@ -137,6 +141,7 @@ For a tool error, `retryable` is the flag the server sent. The table shows the u
 | HTTP 503 | `TransportError`, `UNAVAILABLE` | yes |
 | Network failure, timeout | `TransportError`, `NETWORK_ERROR`, `TIMEOUT` | yes |
 | Bad JSON, a redirect, an answer over the size cap | `TransportError`, `INVALID_RESPONSE`, `REDIRECT`, `RESPONSE_TOO_LARGE` | no |
+| Arguments that cannot become JSON (a circular object, a BigInt); nothing is sent | `TransportError`, `INVALID_ARGUMENTS` | no |
 
 ```ts
 import { isOboTravelError } from "obo-travel";

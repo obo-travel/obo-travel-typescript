@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
-import { OboTravelClient, VERSION, priceText } from "obo-travel";
+import { OboTravelClient, VERSION, isOboTravelError, priceText } from "obo-travel";
 import { cannedFetch, loadFixture, startMock, toolAnswer, type MockMcpServer } from "./helpers.js";
 
 let mock: MockMcpServer;
@@ -348,6 +348,85 @@ describe("protocol methods", () => {
     const c = new OboTravelClient({ baseUrl: mock.url, userAgent: "my-app/1.0" });
     await c.ping();
     assert.equal(mock.requests[0]!.headers["user-agent"], "my-app/1.0");
+  });
+});
+
+describe("User-Agent only outside a browser", () => {
+  const g = globalThis as Record<string, unknown>;
+
+  it("outside a browser the default User-Agent is sent", async () => {
+    const fetch = cannedFetch({ jsonrpc: "2.0", id: 1, result: {} });
+    await new OboTravelClient({ fetch }).ping();
+    assert.equal(fetch.requests[0]!.init.headers["User-Agent"], `obo-travel-typescript/${VERSION}`);
+  });
+
+  it("outside a browser the caller's User-Agent is sent", async () => {
+    const fetch = cannedFetch({ jsonrpc: "2.0", id: 1, result: {} });
+    await new OboTravelClient({ fetch, userAgent: "my-app/1.0" }).ping();
+    assert.equal(fetch.requests[0]!.init.headers["User-Agent"], "my-app/1.0");
+  });
+
+  for (const marker of ["document", "WorkerGlobalScope"]) {
+    it(`with a global ${marker} no User-Agent is sent, even when the caller set one`, async () => {
+      assert.equal(marker in g, false);
+      g[marker] = {};
+      try {
+        const fetch = cannedFetch({ jsonrpc: "2.0", id: 1, result: {} });
+        await new OboTravelClient({ fetch }).ping();
+        await new OboTravelClient({ fetch, userAgent: "my-app/1.0" }).ping();
+        assert.equal(fetch.requests.length, 2);
+        for (const { init } of fetch.requests) {
+          assert.equal(
+            Object.keys(init.headers).some((h) => h.toLowerCase() === "user-agent"),
+            false,
+          );
+          assert.equal(init.headers["Content-Type"], "application/json");
+        }
+      } finally {
+        delete g[marker];
+      }
+    });
+  }
+});
+
+describe("arguments that cannot become JSON", () => {
+  for (const [label, value] of [
+    ["a BigInt", () => ({ limit: BigInt(3) })],
+    ["a circular object", () => {
+      const loop: Record<string, unknown> = { a: 1 };
+      loop["self"] = loop;
+      return { query: loop };
+    }],
+  ] as const) {
+    it(`${label} throws a TransportError that is not retryable, and nothing is sent`, async () => {
+      const fetch = cannedFetch({ jsonrpc: "2.0", id: 1, result: {} });
+      const c = new OboTravelClient({ fetch });
+      await assert.rejects(c.callTool("search_destinations", value()), (err: any) => {
+        assert.ok(isOboTravelError(err));
+        assert.equal(err.kind, "transport");
+        assert.equal(err.code, "INVALID_ARGUMENTS");
+        assert.equal(err.retryable, false);
+        return true;
+      });
+      assert.equal(fetch.requests.length, 0);
+    });
+  }
+});
+
+describe("constructor limits", () => {
+  for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, "100" as unknown as number]) {
+    it(`timeoutMs ${String(bad)} is refused`, () => {
+      assert.throws(() => new OboTravelClient({ fetch: cannedFetch({}), timeoutMs: bad }), RangeError);
+    });
+    it(`maxResponseBytes ${String(bad)} is refused`, () => {
+      assert.throws(() => new OboTravelClient({ fetch: cannedFetch({}), maxResponseBytes: bad }), RangeError);
+    });
+  }
+
+  it("positive values are kept", () => {
+    const c = new OboTravelClient({ fetch: cannedFetch({}), timeoutMs: 5, maxResponseBytes: 1024 });
+    assert.equal(c.timeoutMs, 5);
+    assert.equal(c.maxResponseBytes, 1024);
   });
 });
 

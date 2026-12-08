@@ -68,7 +68,9 @@ function copy<T>(value: T): T {
 }
 
 function select(source: readonly ToolDefinition[], live: boolean): ToolDefinition[] {
-  return source.filter((tool) => live || CATALOGUE_TOOLS.has(tool.name));
+  // Only the 14 tools this package knows: a model is never offered a tool
+  // that dispatch() would refuse.
+  return source.filter((tool) => ALL_TOOLS.has(tool.name) && (live || CATALOGUE_TOOLS.has(tool.name)));
 }
 
 /**
@@ -77,7 +79,8 @@ function select(source: readonly ToolDefinition[], live: boolean): ToolDefinitio
  * Without a client the bundled static copy is used and the answer is
  * immediate. With a client the list comes from the server's `tools/list`
  * (one request) and a promise is returned. `live: false` (the default) keeps
- * the six catalogue tools; `live: true` gives all 14.
+ * the six catalogue tools; `live: true` gives all 14. Tools the server lists
+ * that this package does not know are left out.
  */
 export function toolDefinitions(options?: { live?: boolean; client?: undefined }): ToolDefinition[];
 export function toolDefinitions(options: { live?: boolean; client: OboTravelClient }): Promise<ToolDefinition[]>;

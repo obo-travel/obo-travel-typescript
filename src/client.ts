@@ -98,6 +98,23 @@ interface RuntimeGlobals {
 
 const runtime = globalThis as unknown as RuntimeGlobals;
 
+/**
+ * True when the code runs in a browser page or a web worker. There the
+ * client sends no User-Agent header: a browser either drops it or asks the
+ * endpoint's cross-origin rules to allow it, and the endpoint does not.
+ */
+export function isBrowserRuntime(): boolean {
+  const g = globalThis as { document?: unknown; WorkerGlobalScope?: unknown };
+  return typeof g.document !== "undefined" || typeof g.WorkerGlobalScope !== "undefined";
+}
+
+function positiveFinite(value: number, name: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${name} must be a positive finite number`);
+  }
+  return value;
+}
+
 export interface OboTravelClientOptions {
   /** The MCP endpoint. Default `https://onebookingonline.com/mcp`. */
   baseUrl?: string;
@@ -106,15 +123,19 @@ export interface OboTravelClientOptions {
    * unless the host is localhost, 127.0.0.1 or ::1.
    */
   apiKey?: string | null;
-  /** Abort a call after this many milliseconds. Default 30000. */
+  /** Abort a call after this many milliseconds. Default 30000; must be a positive finite number. */
   timeoutMs?: number;
-  /** Default `obo-travel-typescript/<version>`. Browsers ignore it. */
+  /**
+   * Default `obo-travel-typescript/<version>`. Sent only outside a browser:
+   * in a browser page or web worker no User-Agent header is sent, even when
+   * this is set.
+   */
   userAgent?: string;
   /** Sent by get_booking_link unless the call says otherwise. `null` sends none. */
   sourceContext?: string | null;
   /** A fetch to use instead of the built-in one (tests, odd runtimes). */
   fetch?: FetchLike;
-  /** Largest response body to read. Default 8 MB. */
+  /** Largest response body to read. Default 8 MB; must be a positive finite number. */
   maxResponseBytes?: number;
 }
 
@@ -315,10 +336,10 @@ export class OboTravelClient {
       throw new TypeError("No fetch is available in this runtime: pass options.fetch.");
     }
     this.baseUrl = baseUrl;
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.timeoutMs = positiveFinite(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, "timeoutMs");
     this.userAgent = options.userAgent ?? `obo-travel-typescript/${VERSION}`;
     this.sourceContext = options.sourceContext === undefined ? DEFAULT_SOURCE_CONTEXT : options.sourceContext;
-    this.maxResponseBytes = options.maxResponseBytes ?? MAX_RESPONSE_BYTES;
+    this.maxResponseBytes = positiveFinite(options.maxResponseBytes ?? MAX_RESPONSE_BYTES, "maxResponseBytes");
     this.#apiKey = apiKey;
     this.#fetch = fetchFn;
   }
@@ -358,11 +379,27 @@ export class OboTravelClient {
   // -------------------------------------------------------------------------
 
   async #post(message: JsonObject): Promise<{ payload: JsonObject | null; headers: Headers }> {
+    // Serialised before anything is sent: arguments that cannot become JSON
+    // (a circular object, a BigInt) are the caller's mistake, not a network
+    // failure, so they throw a TransportError that is not retryable.
+    let body: string;
+    try {
+      body = JSON.stringify(message);
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "Error";
+      throw new TransportError({
+        code: "INVALID_ARGUMENTS",
+        message: `The request could not be serialised as JSON (${name}); nothing was sent.`,
+        retryable: false,
+      });
+    }
     const headers: { [name: string]: string } = {
       "Content-Type": "application/json",
       Accept: "application/json",
-      "User-Agent": this.userAgent,
     };
+    if (!isBrowserRuntime()) {
+      headers["User-Agent"] = this.userAgent;
+    }
     if (this.#apiKey !== null) {
       headers["X-OBO-Key"] = this.#apiKey;
     }
@@ -379,7 +416,7 @@ export class OboTravelClient {
         response = await this.#fetch(this.baseUrl, {
           method: "POST",
           headers,
-          body: JSON.stringify(message),
+          body,
           redirect: "manual",
           signal: controller.signal,
         });
