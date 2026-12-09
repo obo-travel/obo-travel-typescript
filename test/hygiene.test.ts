@@ -51,7 +51,7 @@ describe("repository hygiene", () => {
       assert.ok(FILES.some((f) => rel(f).split("\\").join("/") === name), `missing ${name}`);
     }
     assert.match(read(join(ROOT, "LICENSE")), /^MIT License/);
-    assert.match(read(join(ROOT, "LICENSE")), /Copyright \(c\) 2026 One Booking Online/);
+    assert.match(read(join(ROOT, "LICENSE")), /Copyright \(c\) 2026 OneBookingOnline\.com/);
   });
 
   it("no em or en dash and no emoji in any file", () => {
